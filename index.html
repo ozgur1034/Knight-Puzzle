@@ -937,6 +937,15 @@
         <option value="discoveredCheck">Keşif Şahı</option>
       </select>
     </div>
+    <div class="theme-filter-wrap" title="Süre modu">
+      <span class="filter-icon" aria-hidden="true">⏱️</span>
+      <select id="timerFilter" class="theme-filter" aria-label="Süre modu">
+        <option value="unlimited">Sınırsız</option>
+        <option value="30">30 saniye</option>
+        <option value="60">1 dakika</option>
+        <option value="120">2 dakika</option>
+      </select>
+    </div>
   </nav>
 
   <main class="main-container">
@@ -1036,6 +1045,9 @@
         <button class="btn btn-secondary" id="solutionBtn" disabled aria-label="Çözümü göster">🔍 Çözümü Göster <kbd>S</kbd></button>
         <button class="btn btn-primary" id="nextBtn" style="display:none;" aria-label="Sonraki bulmaca">➡️ Sonraki Bulmaca <kbd>N</kbd></button>
         <button class="btn btn-secondary" id="retryBtn" style="display:none;" aria-label="Tekrar dene">🔄 Tekrar Dene <kbd>R</kbd></button>
+        <button class="btn btn-secondary" id="analysisBtn" style="display:none;" aria-label="Analiz modu">🔬 Analiz Et</button>
+        <button class="btn btn-secondary" id="shareBtn" style="display:none;" aria-label="Sonucu paylaş">📤 Sonucu Paylaş</button>
+        <button class="btn btn-secondary" id="exitAnalysisBtn" style="display:none;" aria-label="Analizden çık">🛑 Analizden Çık</button>
 
         <div class="card collapsible collapsed" id="settingsCard" style="animation-delay: 0.15s">
           <div class="card-title" id="settingsTitle" role="button" tabindex="0" aria-expanded="false">
@@ -1069,6 +1081,10 @@
                 <button class="select-btn" data-sound="soft" aria-pressed="false">Yumuşak</button>
                 <button class="select-btn" data-sound="off" aria-pressed="false">Kapalı</button>
               </div>
+            </div>
+            <div class="settings-row">
+              <span class="settings-label">Tahta Boyutu</span>
+              <input type="range" id="boardSizeSlider" min="360" max="640" step="20" value="480" style="width:130px;accent-color:var(--green);" aria-label="Tahta boyutu" />
             </div>
           </div>
         </div>
@@ -1261,7 +1277,7 @@
   /* ============ SETTINGS ============ */
   const Settings = (() => {
     const KEY = 'puzzle-settings-v2';
-    const defaults = { board: 'green', pieces: 'cburnett', sound: 'classic' };
+    const defaults = { board: 'green', pieces: 'cburnett', sound: 'classic', timerMode: 'unlimited', boardSize: 480 };
     let state = { ...defaults };
 
     function load() {
@@ -1271,6 +1287,29 @@
     function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
     function applyBoard() { document.body.setAttribute('data-board', state.board); }
     function applySoundProfile() { Audio.setProfile(state.sound); }
+
+    function applyBoardSize() {
+      const boardEl = document.getElementById('board');
+      if (!boardEl) return;
+      const size = state.boardSize || 480;
+      boardEl.style.width = size + 'px';
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (typeof Game !== 'undefined' && Game.state && Game.state.board) Game.state.board.resize();
+        });
+      });
+    }
+
+    function setTimerMode(mode) {
+      state.timerMode = mode;
+      save();
+    }
+
+    function setBoardSize(size) {
+      state.boardSize = size;
+      save();
+      applyBoardSize();
+    }
 
     function updateSoundToggle() {
       const soundToggle = document.getElementById('soundToggle');
@@ -1291,7 +1330,10 @@
     }
 
     function init() {
-      state = load(); applyBoard();
+      state = load();
+      applyBoard();
+      applyBoardSize();
+
       document.querySelectorAll('#boardSwatches .swatch').forEach(sw => {
         const isActive = sw.dataset.board === state.board;
         sw.classList.toggle('active', isActive);
@@ -1322,11 +1364,21 @@
           if (state.sound !== 'off') Audio.play('select');
         });
       });
+
+      // Tahta boyutu slider
+      const sizeSlider = document.getElementById('boardSizeSlider');
+      if (sizeSlider) {
+        sizeSlider.value = state.boardSize || 480;
+        sizeSlider.addEventListener('input', (e) => {
+          setBoardSize(parseInt(e.target.value, 10));
+        });
+      }
+
       applySoundProfile();
       updateSoundToggle();
     }
 
-    return { init, get: () => state, pieceSet: () => state.pieces, setSound, save };
+    return { init, get: () => state, pieceSet: () => state.pieces, setSound, save, setTimerMode, setBoardSize, applyBoardSize };
   })();
 
   /* ============ STORAGE ============ */
@@ -1764,6 +1816,9 @@
       solutionBtn: document.getElementById('solutionBtn'),
       nextBtn: document.getElementById('nextBtn'),
       retryBtn: document.getElementById('retryBtn'),
+      analysisBtn: document.getElementById('analysisBtn'),
+      shareBtn: document.getElementById('shareBtn'),
+      exitAnalysisBtn: document.getElementById('exitAnalysisBtn'),
       soundToggle: document.getElementById('soundToggle'),
       themeToggle: document.getElementById('themeToggle'),
       statsBtn: document.getElementById('statsBtn'),
@@ -1802,7 +1857,9 @@
       copyFenBtn: document.getElementById('copyFenBtn'),
       pgnBtn: document.getElementById('pgnBtn'),
       boardWrapper: document.getElementById('boardWrapper'),
-      themeFilter: document.getElementById('themeFilter')
+      themeFilter: document.getElementById('themeFilter'),
+      timerFilter: document.getElementById('timerFilter'),
+      boardSizeSlider: document.getElementById('boardSizeSlider')
     };
 
     return {
@@ -1866,10 +1923,17 @@
         el.moveHistory.innerHTML = html;
         el.moveHistory.scrollTop = el.moveHistory.scrollHeight;
       },
-      updateTimer(seconds) {
+      updateTimer(seconds, countdown = false) {
         const m = String(Math.floor(seconds / 60)).padStart(2, '0');
         const s = String(seconds % 60).padStart(2, '0');
         el.timer.textContent = `${m}:${s}`;
+        if (countdown) {
+          el.timer.style.color = seconds <= 10 ? 'var(--red)' : 'var(--gold)';
+          el.timer.style.fontWeight = '800';
+        } else {
+          el.timer.style.color = '';
+          el.timer.style.fontWeight = '';
+        }
       },
       updateTurn(side) {
         el.sideToMove.textContent = side === 'w' ? 'Beyaz' : 'Siyah';
@@ -2082,7 +2146,6 @@
 
               Storage.importData(data);
 
-              // Görsel ayarları uygula
               const theme = localStorage.getItem('puzzle-theme') || 'dark';
               document.body.classList.toggle('theme-light', theme === 'light');
               document.getElementById('themeToggle').textContent = theme === 'light' ? '☀️' : '🌙';
@@ -2116,6 +2179,12 @@
 
               if (Game.state && Game.state.game && newSettings.pieces) {
                 Game.reinitBoard();
+              }
+
+              if (newSettings.boardSize) {
+                Settings.setBoardSize(newSettings.boardSize);
+                const slider = document.getElementById('boardSizeSlider');
+                if (slider) slider.value = newSettings.boardSize;
               }
 
               UI.updateStats(Storage.get());
@@ -2226,12 +2295,15 @@
           </ol>
         </div>
         <div class="help-section">
-          <h3>💡 İpuçları</h3>
+          <h3>💡 İpuçları ve Araçlar</h3>
           <ul>
             <li><b>3 kademeli ipucu:</b> Önce taşı gösterir, sonra oku çizer, en son tam hamleyi söyler</li>
             <li><b>Çözüm açıklaması:</b> Bulmaca bitince taktik teması Türkçe açıklanır</li>
             <li><b>Tema filtresi:</b> Sadece belirli taktikleri çalışabilirsin</li>
-            <li><b>Geçmiş:</b> Önceki bulmacaları tekrar oynayabilirsin (antrenman modu)</li>
+            <li><b>Süre modu:</b> 30s / 1 dk / 2 dk — baskı altında antrenman</li>
+            <li><b>🔬 Analiz Modu:</b> Bulmaca çözüldükten sonra serbest oynama</li>
+            <li><b>📤 Paylaş:</b> Sonucunu arkadaşlarınla paylaş</li>
+            <li><b>📜 Geçmiş:</b> Önceki bulmacaları tekrar oyna (antrenman modu)</li>
           </ul>
         </div>
         <div class="help-section">
@@ -2251,6 +2323,7 @@
             <li><b>Tahta rengi:</b> 5 farklı tema (yeşil, kahverengi, mavi, mor, gri)</li>
             <li><b>Taş seti:</b> 4 popüler set (cburnett, merida, cardinal, maestro)</li>
             <li><b>Ses profili:</b> Klasik, Yumuşak veya Kapalı — her taşın kendi sesi var</li>
+            <li><b>Tahta boyutu:</b> Kaydırıcı ile 360-640px arası</li>
           </ul>
         </div>
         <div class="help-section">
@@ -2300,6 +2373,9 @@
         <div class="help-section">
           <h3>✨ Öne Çıkanlar</h3>
           <ul>
+            <li>⏱️ Süre modları — baskı altında antrenman</li>
+            <li>🔬 Analiz modu — çözümden sonra serbest oynama</li>
+            <li>📤 Sonucu paylaş — arkadaşlarınla yarış</li>
             <li>🎯 Günlük görevlerle bonus puan kazan</li>
             <li>📜 Geçmişten bulmacaları tekrar çöz</li>
             <li>🎨 Tema filtresi ile belirli taktikleri çalış</li>
@@ -2332,21 +2408,68 @@
       locked: false, hintLevel: 0,
       moveStats: { correct: 0, wrong: 0 },
       orientation: 'white',
-      practiceMode: false
+      practiceMode: false,
+      analysisMode: false,
+      timerMode: 'unlimited',
+      timeLeft: null
     };
 
     function startTimer() {
       stopTimer();
       state.timerStart = Date.now();
       state.elapsed = 0;
+      const mode = Settings.get().timerMode || 'unlimited';
+      state.timerMode = mode;
+
+      if (mode !== 'unlimited') {
+        state.timeLeft = parseInt(mode, 10);
+        UI.updateTimer(state.timeLeft, true);
+      } else {
+        state.timeLeft = null;
+        UI.updateTimer(0, false);
+      }
+
       state.timerInterval = setInterval(() => {
-        state.elapsed = Math.floor((Date.now() - state.timerStart) / 1000);
-        UI.updateTimer(state.elapsed);
+        if (state.timerMode === 'unlimited') {
+          state.elapsed = Math.floor((Date.now() - state.timerStart) / 1000);
+          UI.updateTimer(state.elapsed, false);
+        } else {
+          state.timeLeft--;
+          state.elapsed++;
+          if (state.timeLeft <= 0) {
+            state.timeLeft = 0;
+            UI.updateTimer(0, true);
+            handleTimeout();
+          } else {
+            UI.updateTimer(state.timeLeft, true);
+          }
+        }
       }, 1000);
-      UI.updateTimer(0);
     }
+
     function stopTimer() {
       if (state.timerInterval) { clearInterval(state.timerInterval); state.timerInterval = null; }
+    }
+
+    function handleTimeout() {
+      if (state.solved || state.locked) return;
+      stopTimer();
+      state.locked = true;
+      Audio.play('wrong');
+      UI.setStatus('⏱️ Süre doldu! Çözüm gösteriliyor...', 'error');
+      if (!state.practiceMode) {
+        Storage.resetStreak();
+        UI.updateStats(Storage.get());
+        UI.shakeStreak();
+        Audio.play('streakBreak');
+      }
+      const puzzleRef = state.puzzle;
+      setTimeout(() => {
+        if (!state.solved && state.puzzle === puzzleRef) {
+          state.locked = false;
+          showSolution();
+        }
+      }, 1500);
     }
 
     function clearHighlights() {
@@ -2484,6 +2607,24 @@
       const legalMove = legalMoves.find(m => m.to === to);
       if (!legalMove) return { success: false, reason: 'illegal' };
 
+      // Analiz modu — herhangi bir yasal hamle serbest
+      if (state.analysisMode) {
+        const promo = legalMove.promotion || 'q';
+        const move = state.game.move({ from, to, promotion: promo });
+        if (!move) return { success: false, reason: 'illegal' };
+        const wasCapture = !!move.captured;
+        if (wasCapture) { flashCapture(to); Audio.play('capture'); }
+        else Audio.pieceMove(move.piece);
+        highlightLastMove(move.from, move.to);
+        addMoveToHistory(move.san);
+        clearHighlights();
+        clearArrow();
+        state.selected = null;
+        updateCheckHighlight();
+        if (state.board) state.board.position(state.game.fen(), false);
+        return { success: true, move };
+      }
+
       const expected = state.solution[state.solutionIndex];
       if (!expected) return { success: false, reason: 'finished' };
       const expFrom = expected.slice(0, 2);
@@ -2574,7 +2715,8 @@
     }
 
     function onDragStart(source, piece) {
-      if (state.solved || state.locked || !state.game || state.game.game_over()) return false;
+      if (state.solved && !state.analysisMode) return false;
+      if (state.locked || !state.game || state.game.game_over()) return false;
       const turn = state.game.turn();
       if ((turn === 'w' && piece[0] === 'b') || (turn === 'b' && piece[0] === 'w')) return false;
       const moves = state.game.moves({ square: source, verbose: true });
@@ -2598,7 +2740,8 @@
 
     let mDownSq = null, mDownX = 0, mDownY = 0, mDragged = false;
     $(document).on('mousedown touchstart', '#board .square-55d63', function (e) {
-      if (state.solved || state.locked || !state.game) return;
+      if (state.locked || !state.game) return;
+      if (state.solved && !state.analysisMode) return;
       const classes = (this.className || '').split(/\s+/);
       let sq = null;
       for (const c of classes) { const m = c.match(/^square-([a-h][1-8])$/); if (m) { sq = m[1]; break; } }
@@ -2620,7 +2763,8 @@
     });
 
     function handleClick(square) {
-      if (state.solved || state.locked || !state.game) return;
+      if (state.locked || !state.game) return;
+      if (state.solved && !state.analysisMode) return;
       if (state.selected === square) { clearHighlights(); clearArrow(); state.selected = null; return; }
       if (state.selected) {
         const from = state.selected;
@@ -2646,6 +2790,7 @@
     async function loadPuzzle(mode, options = {}) {
       state.mode = mode;
       state.practiceMode = options.practiceMode || false;
+      state.analysisMode = false;
       state.solved = false;
       state.selected = null;
       state.locked = false;
@@ -2665,6 +2810,9 @@
       UI.el.solutionBtn.disabled = true;
       UI.el.nextBtn.style.display = 'none';
       UI.el.retryBtn.style.display = 'none';
+      UI.el.analysisBtn.style.display = 'none';
+      UI.el.shareBtn.style.display = 'none';
+      UI.el.exitAnalysisBtn.style.display = 'none';
       UI.setStatus('Bulmaca yükleniyor…', 'info', true);
 
       document.querySelectorAll('.mode-btn').forEach(b => {
@@ -2772,6 +2920,7 @@
 
     function showSolution() {
       if (!state.puzzle || state.solved || state.locked) return;
+      stopTimer();
       state.game = new Chess(state.puzzle.fen);
       state.board.position(state.puzzle.fen, false);
       state.solutionIndex = 0;
@@ -2783,6 +2932,9 @@
       UI.setStatus('🔍 Çözüm oynatılıyor…', 'info');
       UI.el.hintBtn.disabled = true;
       UI.el.solutionBtn.disabled = true;
+      UI.el.analysisBtn.style.display = 'none';
+      UI.el.shareBtn.style.display = 'none';
+      UI.el.exitAnalysisBtn.style.display = 'none';
       UI.hideSolutionCard();
 
       let i = 0;
@@ -2793,6 +2945,8 @@
           state.locked = false;
           UI.setStatus('Çözüm tamamlandı. Tekrar denemek için aşağıdaki butona bas.', 'info');
           UI.el.retryBtn.style.display = 'block';
+          UI.el.analysisBtn.style.display = 'block';
+          UI.el.shareBtn.style.display = 'block';
           if (state.mode !== 'daily') UI.el.nextBtn.style.display = 'block';
           stopTimer();
           showSolutionExplanation();
@@ -2818,6 +2972,119 @@
       }, 750);
     }
 
+    function enterAnalysis() {
+      if (!state.puzzle || !state.solved) return;
+      stopTimer();
+      state.analysisMode = true;
+      state.locked = false;
+      state.game = new Chess(state.puzzle.fen);
+      state.board.position(state.puzzle.fen, false);
+      state.selected = null;
+      state.solutionIndex = 0;
+      state.elapsed = 0;
+      clearHighlights();
+      clearArrow();
+      clearMoveHistory();
+      $('.last-move, .square-check').removeClass('last-move square-check');
+      UI.hideSolutionCard();
+      UI.el.analysisBtn.style.display = 'none';
+      UI.el.nextBtn.style.display = 'none';
+      UI.el.retryBtn.style.display = 'none';
+      UI.el.shareBtn.style.display = 'none';
+      UI.el.exitAnalysisBtn.style.display = 'block';
+      UI.el.hintBtn.disabled = true;
+      UI.el.solutionBtn.disabled = true;
+      UI.setStatus('🔬 Analiz modu — serbest oyna, istediğin hamleyi dene', 'info');
+      UI.el.progressValue.textContent = 'Analiz';
+      UI.el.progressBarFill.style.width = '0%';
+      UI.updateTurn(state.game.turn());
+      updateCheckHighlight();
+    }
+
+    function exitAnalysis() {
+      if (!state.analysisMode) return;
+      state.analysisMode = false;
+      const tempGame = new Chess(state.puzzle.fen);
+      const sans = [];
+      state.solution.forEach(uci => {
+        const mv = tempGame.move(uciToMove(uci));
+        if (mv) sans.push(mv.san);
+      });
+      state.game = tempGame;
+      state.solutionIndex = state.solution.length;
+      state.moves = sans;
+      state.board.position(state.game.fen(), false);
+      UI.setMoveHistory(sans);
+      state.solved = true;
+      state.locked = false;
+      state.selected = null;
+      clearHighlights();
+      clearArrow();
+      $('.last-move, .square-check').removeClass('last-move square-check');
+      UI.el.exitAnalysisBtn.style.display = 'none';
+      UI.el.analysisBtn.style.display = 'block';
+      UI.el.shareBtn.style.display = 'block';
+      UI.el.retryBtn.style.display = 'block';
+      UI.el.nextBtn.style.display = state.mode !== 'daily' ? 'block' : 'none';
+      UI.setStatus('🎉 Bulmaca çözüldü!', 'success');
+      UI.updateProgress(state.solution.length, state.solution.length);
+      updateCheckHighlight();
+      showSolutionExplanation();
+    }
+
+    function shareResult() {
+      if (!state.puzzle) return;
+      const stats = Storage.get();
+      const minutes = Math.floor(state.elapsed / 60);
+      const seconds = String(state.elapsed % 60).padStart(2, '0');
+      const ratingChange = stats.lastRatingChange || 0;
+      const rating = stats.rating || 1200;
+      const streak = stats.streak || 0;
+      const themes = (state.puzzle.themes || []).slice(0, 3).map(t => {
+        const info = THEME_EXPLANATIONS[t];
+        return info ? info.tr : t;
+      }).filter(Boolean).join(' · ');
+
+      const lines = [
+        '♞ Knight Puzzle — Günlük Antrenman',
+        '',
+        '🎯 Bulmaca çözüldü!',
+        `⚡ Rating: ${rating}${ratingChange !== 0 ? ` (${ratingChange > 0 ? '+' : ''}${ratingChange})` : ''}`,
+        `🔥 Seri: ${streak}`,
+        `⏱️ Süre: ${minutes}:${seconds}`
+      ];
+      if (themes) lines.push(`🎓 ${themes}`);
+      lines.push('');
+      lines.push('🔗 https://ozgur1034.github.io/Knight-Puzzle/');
+
+      const text = lines.join('\n');
+
+      if (navigator.share) {
+        navigator.share({ title: 'Knight Puzzle', text }).catch(() => copyShareText(text));
+      } else {
+        copyShareText(text);
+      }
+    }
+
+    function copyShareText(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => Toast.show('Sonuç kopyalandı 📤', 'success'))
+            .catch(() => fallbackShareCopy(text));
+        } else fallbackShareCopy(text);
+      } catch { fallbackShareCopy(text); }
+    }
+
+    function fallbackShareCopy(text) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove();
+        Toast.show('Sonuç kopyalandı 📤', 'success');
+      } catch { Toast.show('Kopyalama başarısız', 'error'); }
+    }
+
     function showSolutionExplanation() {
       if (!state.puzzle) return;
       try {
@@ -2834,6 +3101,7 @@
 
     function retry() {
       if (!state.puzzle) return;
+      state.analysisMode = false;
       state.game = new Chess(state.puzzle.fen);
       state.board.position(state.puzzle.fen, false);
       state.solutionIndex = 0;
@@ -2849,6 +3117,9 @@
       UI.hideSolutionCard();
       UI.el.retryBtn.style.display = 'none';
       UI.el.nextBtn.style.display = 'none';
+      UI.el.analysisBtn.style.display = 'none';
+      UI.el.shareBtn.style.display = 'none';
+      UI.el.exitAnalysisBtn.style.display = 'none';
       UI.el.hintBtn.disabled = false;
       UI.el.hintBtn.innerHTML = '💡 İpucu Al <kbd>H</kbd>';
       UI.el.solutionBtn.disabled = false;
@@ -2878,9 +3149,22 @@
       stopTimer();
       clearArrow();
       Audio.play('solved');
-      UI.setStatus('🎉 Tebrikler! Bulmacayı çözdün.', 'success');
+
+      // Hız geri bildirimi
+      const avgTime = Math.max(15, Math.round((state.puzzle.rating || 1200) / 40));
+      const diff = state.elapsed - avgTime;
+      let timeMsg;
+      if (diff < -10) timeMsg = `🚀 ${Math.abs(diff)}s hızlı!`;
+      else if (diff < -3) timeMsg = `⚡ Ortalamadan hızlı`;
+      else if (diff <= 5) timeMsg = `🎯 Ortalama sürede`;
+      else timeMsg = `🐢 ${diff}s yavaş`;
+      UI.setStatus(`🎉 Tebrikler! ${state.elapsed}s — ${timeMsg}`, 'success');
+
       UI.el.hintBtn.disabled = true;
       UI.el.solutionBtn.disabled = true;
+      UI.el.analysisBtn.style.display = 'block';
+      UI.el.shareBtn.style.display = 'block';
+      UI.el.retryBtn.style.display = 'block';
       if (state.mode !== 'daily' || state.practiceMode) {
         UI.el.nextBtn.style.display = 'block';
         UI.el.nextBtn.focus();
@@ -2968,7 +3252,7 @@
 
     return {
       loadPuzzle, loadFromHistory, showHint, showSolution, retry, next,
-      flipBoard, copyFen, downloadPgn, reinitBoard, state
+      flipBoard, copyFen, downloadPgn, reinitBoard, enterAnalysis, exitAnalysis, shareResult, state
     };
   })();
 
@@ -2980,6 +3264,9 @@
   UI.el.flipBtn.addEventListener('click', () => Game.flipBoard());
   UI.el.copyFenBtn.addEventListener('click', () => Game.copyFen());
   UI.el.pgnBtn.addEventListener('click', () => Game.downloadPgn());
+  UI.el.analysisBtn.addEventListener('click', () => Game.enterAnalysis());
+  UI.el.exitAnalysisBtn.addEventListener('click', () => Game.exitAnalysis());
+  UI.el.shareBtn.addEventListener('click', () => Game.shareResult());
 
   UI.el.statsBtn.addEventListener('click', () => Modals.openStats());
   UI.el.historyBtn.addEventListener('click', () => Modals.openHistory());
@@ -3005,6 +3292,14 @@
       Game.loadPuzzle(Game.state.mode);
     } else {
       Game.loadPuzzle('normal');
+    }
+  });
+
+  UI.el.timerFilter.addEventListener('change', (e) => {
+    const val = e.target.value;
+    Settings.setTimerMode(val);
+    if (Game.state.puzzle && !Game.state.solved && !Game.state.analysisMode) {
+      Game.retry();
     }
   });
 
@@ -3038,12 +3333,14 @@
   document.addEventListener('keydown', (e) => {
     if (document.getElementById('modalBackdrop').classList.contains('visible')) return;
     const tag = (e.target.tagName || '').toUpperCase();
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const key = e.key.toLowerCase();
+    // Analiz modu: sadece F çalışsın
+    if (Game.state.analysisMode && key !== 'f') return;
     if (key === 'h') { e.preventDefault(); if (!UI.el.hintBtn.disabled) Game.showHint(); }
     else if (key === 's') { e.preventDefault(); if (!UI.el.solutionBtn.disabled) Game.showSolution(); }
-    else if (key === 'r') { e.preventDefault(); if (Game.state.solved) Game.retry(); }
-    else if (key === 'n') { e.preventDefault(); if (Game.state.solved && (Game.state.mode !== 'daily' || Game.state.practiceMode)) Game.next(); }
+    else if (key === 'r') { e.preventDefault(); if (Game.state.solved && !Game.state.analysisMode) Game.retry(); }
+    else if (key === 'n') { e.preventDefault(); if (Game.state.solved && !Game.state.analysisMode && (Game.state.mode !== 'daily' || Game.state.practiceMode)) Game.next(); }
     else if (key === 'f') { e.preventDefault(); Game.flipBoard(); }
   });
 
@@ -3071,6 +3368,9 @@
 
     const savedFilter = Storage.get().themeFilter || 'all';
     UI.el.themeFilter.value = savedFilter;
+
+    const savedTimer = Settings.get().timerMode || 'unlimited';
+    if (UI.el.timerFilter) UI.el.timerFilter.value = savedTimer;
 
     const stats = Storage.get();
     if (!stats.hasSeenTutorial) {
